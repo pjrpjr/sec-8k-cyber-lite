@@ -1,0 +1,22 @@
+{
+  "mission_id": "MAINLINE-M18-SEC-8K-CYBER",
+  "repo_url": "https://github.com/pjrpjr/sec-8k-cyber-lite.git",
+  "updated_utc": "2026-12-07T06:32:52Z",
+  "model": "gemini-pro-orchestrator-neon",
+  "tests_passed": 30,
+  "tests_total": 30,
+  "external_receipts_sha256": "7c23b6ff6d6cbc5076819d5f3eac29c9744b74336ce3ba06adda72b1e0583312",
+  "measured_metrics": {
+    "standalone_tests_passed": 1,
+    "calendar_tests_passed": 7,
+    "timeline_tests_passed": 10,
+    "tamper_negative_tests_passed": 12,
+    "four_year_days_invariant_checked": 1461,
+    "cli_pass_exit_code": 0,
+    "cli_fail_exit_code": 2,
+    "resource_warnings": 0,
+    "test_runtime_ms": 2775
+  },
+  "verdict": "PASS_VERIFIED",
+  "next_wave_action": "Add optional SEC EDGAR 5:30 PM ET filing-date cutoff mode and local OpenSSL CA-signed RFC 3161 TSR round-trip verification test."
+}

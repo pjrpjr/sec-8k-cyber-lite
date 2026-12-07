@@ -71,28 +71,37 @@ def _last_weekday(year: int, month: int, weekday: int) -> date:
     return last - timedelta(days=delta)
 
 
+def us_sec_federal_holidays(year: int) -> frozenset[date]:
+    """Return all SEC EDGAR observed US federal holidays falling in the given calendar year."""
+    candidates: list[date] = [
+        _observed(date(year, 1, 1)),        # New Year's Day
+        _observed(date(year + 1, 1, 1)),    # Catches Dec 31 when Jan 1 of year+1 is Saturday
+        _nth_weekday(year, 1, 0, 3),        # MLK Jr. Day (3rd Mon Jan)
+        _nth_weekday(year, 2, 0, 3),        # Washington's Birthday (3rd Mon Feb)
+        _last_weekday(year, 5, 0),          # Memorial Day (last Mon May)
+        _observed(date(year, 7, 4)),        # Independence Day
+        _nth_weekday(year, 9, 0, 1),        # Labor Day (1st Mon Sep)
+        _nth_weekday(year, 10, 0, 2),       # Columbus Day (2nd Mon Oct)
+        _observed(date(year, 11, 11)),      # Veterans Day
+        _nth_weekday(year, 11, 3, 4),       # Thanksgiving (4th Thu Nov)
+        _observed(date(year, 12, 25)),      # Christmas Day
+    ]
+    if year >= 2021:
+        candidates.append(_observed(date(year, 6, 19)))  # Juneteenth (federal holiday since June 2021)
+    return frozenset(h for h in candidates if h.year == year)
+
+
 def is_us_sec_federal_holiday(d: date) -> bool:
     """Return True if date d is a US federal holiday observed by the SEC EDGAR filing calendar."""
-    y = d.year
-    holidays = {
-        _observed(date(y, 1, 1)),            # New Year's Day
-        _nth_weekday(y, 1, 0, 3),            # MLK Jr. Day (3rd Mon Jan)
-        _nth_weekday(y, 2, 0, 3),            # Washington's Birthday (3rd Mon Feb)
-        _last_weekday(y, 5, 0),              # Memorial Day (last Mon May)
-        _observed(date(y, 6, 19)),           # Juneteenth
-        _observed(date(y, 7, 4)),            # Independence Day
-        _nth_weekday(y, 9, 0, 1),            # Labor Day (1st Mon Sep)
-        _nth_weekday(y, 10, 0, 2),           # Columbus Day (2nd Mon Oct)
-        _observed(date(y, 11, 11)),          # Veterans Day
-        _nth_weekday(y, 11, 3, 4),           # Thanksgiving (4th Thu Nov)
-        _observed(date(y, 12, 25)),          # Christmas Day
-    }
-    return d in holidays
+    norm = d.date() if isinstance(d, datetime) else d
+    return norm in us_sec_federal_holidays(norm.year)
 
 
 def add_sec_business_days(start: date, business_days: int = 4) -> date:
     """Add exact SEC business days skipping weekends and SEC-observed US federal holidays."""
-    cur = start
+    if isinstance(business_days, bool) or not isinstance(business_days, int) or business_days < 0:
+        raise ValueError("business_days must be a non-negative integer")
+    cur = start.date() if isinstance(start, datetime) else start
     added = 0
     while added < business_days:
         cur += timedelta(days=1)
@@ -123,16 +132,24 @@ def evaluate_sec_8k_package(package: Mapping[str, Any]) -> dict[str, Any]:
     if not _CIK_RE.match(cik) or cik == "0":
         blockers.append(f"INVALID_SEC_CIK:{cik!r}")
 
-    t_disc = _parse_utc(str(package.get("discovery_utc") or ""))
-    t_mat = _parse_utc(str(package.get("materiality_determination_utc") or ""))
-    t_filed = _parse_utc(str(package.get("form_8k_filed_utc") or ""))
+    raw_disc = str(package.get("discovery_utc") or "").strip()
+    raw_mat = str(package.get("materiality_determination_utc") or "").strip()
+    raw_filed = str(package.get("form_8k_filed_utc") or "").strip()
+    t_disc = _parse_utc(raw_disc)
+    t_mat = _parse_utc(raw_mat)
+    t_filed = _parse_utc(raw_filed)
     is_material = bool(package.get("determined_material", True))
     minutes_sha = str(package.get("disclosure_committee_minutes_sha256") or "").strip().lower()
 
-    if t_disc is None:
+    if not raw_disc:
         blockers.append("MISSING_DISCOVERY_TIMESTAMP")
-    if t_mat is None:
+    elif t_disc is None:
+        blockers.append("INVALID_DISCOVERY_TIMESTAMP")
+
+    if not raw_mat:
         blockers.append("MISSING_MATERIALITY_DETERMINATION_TIMESTAMP")
+    elif t_mat is None:
+        blockers.append("INVALID_MATERIALITY_DETERMINATION_TIMESTAMP")
     elif t_disc is not None and t_mat < t_disc:
         blockers.append("MATERIALITY_BEFORE_DISCOVERY_IMPOSSIBLE")
 
@@ -154,11 +171,21 @@ def evaluate_sec_8k_package(package: Mapping[str, Any]) -> dict[str, Any]:
     ag = package.get("attorney_general_delay") or {}
     ag_requested = bool(ag.get("delay_requested", False))
     ag_written_approved = bool(ag.get("written_ag_determination_received", False))
-    ag_days = int(ag.get("approved_delay_days") or 0)
+    raw_ag_days = ag.get("approved_delay_days")
+    ag_days_valid = True
+    if isinstance(raw_ag_days, bool):
+        ag_days = 0
+        ag_days_valid = False
+    else:
+        try:
+            ag_days = int(raw_ag_days or 0)
+        except (TypeError, ValueError):
+            ag_days = 0
+            ag_days_valid = False
     ag_hash = str(ag.get("ag_written_notice_sha256") or "").strip().lower()
 
     if ag_written_approved:
-        if ag_days <= 0 or ag_days > 120 or not _HEX64_RE.match(ag_hash):
+        if not ag_days_valid or ag_days <= 0 or ag_days > 120 or not _HEX64_RE.match(ag_hash):
             blockers.append("INVALID_ITEM_105C_AG_DETERMINATION_PROOF")
         elif base_deadline is not None:
             effective_deadline = base_deadline + timedelta(days=ag_days)
@@ -167,8 +194,14 @@ def evaluate_sec_8k_package(package: Mapping[str, Any]) -> dict[str, Any]:
 
     filing_on_time = False
     if is_material:
-        if t_filed is None:
+        if not raw_filed:
             blockers.append("ITEM_105_MISSING_FORM_8K_FILING_TIMESTAMP")
+        elif t_filed is None:
+            blockers.append("ITEM_105_INVALID_FORM_8K_FILING_TIMESTAMP")
+        elif t_mat is not None and t_filed < t_mat:
+            blockers.append("FILING_BEFORE_MATERIALITY_IMPOSSIBLE")
+        elif t_disc is not None and t_filed < t_disc:
+            blockers.append("FILING_BEFORE_DISCOVERY_IMPOSSIBLE")
         elif effective_deadline is not None:
             if t_filed.date() > effective_deadline:
                 blockers.append(
@@ -317,8 +350,10 @@ def verify_sec_8k_bundle(cert: Mapping[str, Any], *, ca_file: Path | None = None
     )
     if not ok:
         return False, reason
+    if cert.get("adapter") != ADAPTER_NAME:
+        return False, "invalid_sec_8k_adapter"
     payload = cert.get("payload") or {}
-    if payload.get("schema_version") != SCHEMA_VERSION or not payload.get("sec_8k_pass"):
+    if payload.get("schema_version") != SCHEMA_VERSION or payload.get("sec_8k_pass") is not True:
         return False, "invalid_sec_8k_payload_state"
     return True, reason
 
@@ -369,9 +404,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="US SEC Form 8-K Item 1.05 & 17 CFR 229.106 Sealer")
     parser.add_argument("--input", type=Path, help="Path to SEC 8-K JSON package (omit for built-in demo)")
     parser.add_argument("--fail-mode", default=None)
+    parser.add_argument(
+        "--key-dir",
+        type=Path,
+        default=DEFAULT_KEY_DIR,
+        help="Base directory for committee and counsel Ed25519 keys",
+    )
     args = parser.parse_args(argv)
     pkg = json.loads(args.input.read_text(encoding="utf-8")) if args.input else build_sample_sec_8k_package(fail_mode=args.fail_mode)
-    res = seal_sec_8k_attestation(pkg, deterministic_tsq=True)
+    res = seal_sec_8k_attestation(
+        pkg,
+        committee_key_dir=args.key_dir / "sec_committee",
+        counsel_key_dir=args.key_dir / "sec_counsel",
+        deterministic_tsq=True,
+    )
     print(json.dumps({"verdict": res["verdict"], "sec_8k_pass": res["sec_8k_pass"], "payload": res["evaluation"]["payload"]}, indent=2))
     return int(res["exit_code"])
 

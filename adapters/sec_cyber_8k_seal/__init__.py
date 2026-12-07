@@ -18,6 +18,7 @@ from .sec_8k_seal import (
     evaluate_sec_8k_package,
     is_us_sec_federal_holiday,
     seal_sec_8k_attestation,
+    us_sec_federal_holidays,
     verify_sec_8k_bundle,
 )
 
@@ -32,5 +33,6 @@ __all__ = [
     "evaluate_sec_8k_package",
     "is_us_sec_federal_holiday",
     "seal_sec_8k_attestation",
+    "us_sec_federal_holidays",
     "verify_sec_8k_bundle",
 ]
