@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sec-8k-cyber-lite"
+version = "0.1.0"
+description = "Pure-stdlib US SEC 4-business-day federal-holiday-aware Form 8-K Item 1.05 clock, without-unreasonable-delay materiality audit, DOJ Attorney General written delay gate & bilateral Ed25519 sealer."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+sec-8k-seal = "adapters.sec_cyber_8k_seal.sec_8k_seal:main"
+
+[tool.setuptools.packages.find]
+include = ["sovereign_core*", "adapters*"]
